@@ -1,125 +1,146 @@
 # ts-is-present
 
-Small TypeScript type guards for filtering nullish values and narrowing object properties.
+The `ts-is-present` package provides common functions to let you filter out the `null` or `undefined`
+values from arrays in your code AND end up with the types that you expect.
 
-## Filter nullish values with modern TypeScript
+## Super short explanation
 
-Since TypeScript 5.5, the compiler can infer type predicates from common checks in filter callbacks. For new code targeting TypeScript 5.5 or later, use a direct check:
+Install: `npm install --save ts-is-present`
 
-```ts
-type User = { id: number; name: string };
+``` typescript
+import { isPresent, isDefined, isFilled } from 'ts-is-present';
 
-const candidates: Array<User | null | undefined> = [
-  { id: 1, name: 'Ada' },
-  null,
+arrayWithUndefinedAndNullValues.filter(isPresent)
+arrayWithUndefinedValues.filter(isDefined)
+arrayWithNullValues.filter(isFilled)
+```
+
+In a nutshell:
+
+ - `isPresent`: Removes `undefined` and `null` values via a `filter`.
+ - `isDefined`: Removes `undefined` values via a `filter`.
+ - `isFilled`: Removes `null` values via a `filter`.
+ - `hasPresentKey`: Removes everything that is not an object with the expected key present via a `filter`.
+ - `hasValueAtKey`: The same as `hasPresentKey` but with an additional check for a particular value. 
+
+## Short explanation
+
+The following code feels like it should type check, but it does not:
+
+![Failing code](https://i.imgur.com/d8EBtg6.png)
+
+It fails because the TypeScript type checker can't intuit that the lambda function eliminates the undefined values:
+
+![Reasons for failing code](https://i.imgur.com/32biELe.png)
+
+This library provides the three `isPresent`, `isDefined` and `isFilled` functions to solve this issue in the way that you would
+expect the `filter` function to work:
+
+![Working code](https://i.imgur.com/WqgHTrU.png)
+
+Use this library to dramatically simplify your TypeScript code and get the full power of your types.
+
+## Use `isPresent` to drop all `Nothing` values
+
+The `isDefined` and `isFilled` functions are only useful if you want `null` or `undefined` results to remain respectively
+after you have performed some filtering operations. However, `isPresent` filters any values that represent nothing
+from your results (`null`, `undefined` or `void`), like so:
+
+``` typescript
+import { isPresent } from 'ts-is-present';
+
+type TestData = {
+  data: string;
+};
+
+function getVoid(): void {
+  return undefined;
+}
+
+const results: Array<TestData | undefined | null | void> = [
+  { data: 'hello' },
   undefined,
-  { id: 2, name: 'Lin' },
+  { data: 'world' },
+  getVoid(),
+  null,
+  { data: 'wow' },
+
 ];
 
-const users = candidates.filter(user => user != null);
-// users: User[]
+const definedResults: Array<TestData> = results.filter(isPresent);
 ```
 
-Use the comparison that matches what you want to remove:
+As you can see, `isPresent` can drop `undefined`, `null` and `void` values from an array (where `void` values are
+really just `undefined` in disguise). This makes it broadly applicable.
 
-```ts
-const values: Array<string | null | undefined> = ['ready', null, undefined];
+## Use `hasPresentKey` and `hasValueAtKey` to filter objects
 
-const withoutUndefined = values.filter(value => value !== undefined);
-// (string | null)[]
+If you want to find all of the objects in an array that have a particular field present, you can use `hasPresentKey`. For example:
 
-const withoutNull = values.filter(value => value !== null);
-// (string | undefined)[]
-
-const withoutEither = values.filter(value => value != null);
-// string[]
+``` typescript
+const filesWithUrl = files.filter(hasPresentKey("url"));
+ files[0].url // TS will know that this is present
 ```
 
-These checks remove only `null` and/or `undefined`; they keep valid falsy values such as `0`, `false`, and `''`. Avoid `filter(Boolean)` when those values are meaningful.
+If you want to find all of the objects with a particular field set to a particular value you can use `hasValueAtKey`:
 
-TypeScript infers a predicate only for suitable boolean checks, such as a single return expression that narrows the parameter. The [TypeScript 5.5 release notes](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-5.html) describe the inference rules and examples.
+``` typescript
+type File = { type: "image", imageUrl: string } | { type: "pdf", pdfUrl: string };
+const files: File[] = <some data here>;
 
-## Legacy nullish helpers
-
-The package still exports `isPresent`, `isDefined`, and `isFilled` for compatibility with older TypeScript compilers and for callers that want named, reusable predicates. They are deprecated for new code targeting TypeScript 5.5 or later because the direct checks above provide the same narrowing without an import.
-
-- `isPresent` removes both `null` and `undefined` (including `void` values, which are `undefined` at runtime).
-- `isDefined` removes `undefined` and keeps `null`.
-- `isFilled` removes `null` and keeps `undefined`.
-
-The helpers remain available; deprecation does not remove them. Projects using TypeScript 4.1 through 5.4 can continue using them when an inline callback does not narrow the filtered array.
-
-## Require a non-nullish value at an object key
-
-`hasPresentKey` is still useful when a filtered result should have a required, non-nullish property. A direct property check narrows the property while the callback runs, but does not generally change the element type returned by `filter` when that property is optional.
-
-```ts
-import { hasPresentKey } from 'ts-is-present';
-
-type RemoteFile = { path: string; url?: string | null };
-
-const files: RemoteFile[] = [
-  { path: 'readme' },
-  { path: 'logo', url: null },
-  { path: 'manual', url: 'https://example.com/manual' },
-];
-
-const filesWithUrl = files.filter(hasPresentKey('url'));
-// Array<RemoteFile & { url: string }>
-
-const firstUrl: string = filesWithUrl[0].url;
+const filesWithUrl = files.filter(hasValueKey("type", "image" as const));
+files[0].type // TS will now know that this is "image"
 ```
 
-The equivalent inline type guard is more verbose:
+These functions are useful in filtering out objects from arrays.
 
-```ts
-const filesWithUrl = files.filter(
-  (file): file is RemoteFile & { url: string } => file.url != null
-);
+## Deeper Explanation
+
+An example of the fundamental problem can be [found in the TypeScript bug tracker](https://github.com/microsoft/TypeScript/issues/16069) 
+but we will try and explain it again simply here.
+
+Firstly, TypeScript can not look at the following 
+lambda function `x => x !== undefined` and derive the type `(t: T | undefined): t is T`. 
+Instead, the best it can do is to derive the type: `(t: any): boolean`.
+
+Secondly, TypeScript has two type definitions for the `filter` function. They are:
+
+``` typescript
+// Definition 1
+filter<S extends T>(callbackfn: (value: T, index: number, array: T[]) => value is S, thisArg?: any): S[];
+    
+// Definition 2
+filter(callbackfn: (value: T, index: number, array: T[]) => unknown, thisArg?: any): T[];
 ```
 
-`hasPresentKey` checks for a non-nullish value, not whether the property is an own property. It keeps falsy values such as an empty string, zero, or `false`.
+If we look at those types carefully they differ in an interesting way. 
 
-## Filter by a property value
+The second definition expects a callback function where the return type of that callback is `unknown`; 
+this will be treated as a truthy value when the filtering is performed. Most importantly, in this 
+function, if you give it an `Array<T>` then you will get back an `Array<T>`; even if the lambda 
+that you provided "proves" that the type could be restricted further.
 
-For a discriminated union, TypeScript 5.5 and later can infer the narrowed variant from an ordinary comparison. You do not need `hasValueAtKey` or an `as const` cast for this common case:
+The first definition, however, expects that the return type of the callback will be `value is S` 
+where the generic definition of `S extends T` applies. This means that, if you give this version of 
+filter an `Array<T>` and a function that can tell if a particular `T` is actually of the more restrictive 
+type `S` then it will give you back an `Array<S>`. This is the critical feature of the `filter` type definitions
+that lets the functions defined in this library refine the types inside a filter.
 
-```ts
-type Media =
-  | { kind: 'image'; imageUrl: string }
-  | { kind: 'pdf'; pageCount: number };
+In short, when you write the following code the second `filter` definition is used:
 
-const media: Media[] = [
-  { kind: 'image', imageUrl: 'https://example.com/photo.png' },
-  { kind: 'pdf', pageCount: 12 },
-];
-
-const images = media.filter(item => item.kind === 'image');
-// Array<{ kind: 'image'; imageUrl: string }>
+``` typescript
+results.filter(x => x !== undefined)
 ```
 
-`hasValueAtKey` remains useful when you want a reusable predicate or when narrowing a property on an object that is not a discriminated union:
+However, when you use this library the first `filter` definition is used:
 
-```ts
-import { hasValueAtKey } from 'ts-is-present';
-
-type Job = { status: 'queued' | 'running' | null; name: string };
-const jobs: Job[] = [
-  { status: 'queued', name: 'index' },
-  { status: 'running', name: 'build' },
-];
-
-const queuedJobs = jobs.filter(hasValueAtKey('status', 'queued' as const));
-// Array<Job & { status: 'queued' }>
+``` typescript
+results.filter(isDefined)
 ```
 
-The `as const` keeps the helper's generic value parameter as the literal `'queued'` instead of widening it to `string`.
-
-## TypeScript compatibility
-
-The package's named nullish guards are still available for older compiler versions. The README examples that rely on inferred predicates require TypeScript 5.5 or later. The package currently builds its own source with TypeScript 4.1, so that build does not exercise the newer inference behavior.
+That is why this library helps you derive the types you expect.
 
 ## Contributors
 
-- [Jack Tomaszewski](https://github.com/jtomaszewski)
-- [Robert Massaioli](https://github.com/robertmassaioli) (Maintainer)
+ - [Jack Tomaszewski](https://github.com/jtomaszewski)
+ - [Robert Massaioli](https://github.com/robertmassaioli) (Maintainer) 

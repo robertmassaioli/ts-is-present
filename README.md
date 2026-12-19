@@ -20,7 +20,7 @@ const users = candidates.filter(user => user != null);
 // users: User[]
 ```
 
-Here `!= null` removes both `null` and `undefined`: JavaScript treats `null == undefined` as true, and TypeScript infers the filtered result as `User[]`.
+> **Watch the operator:** `!= null` uses loose inequality on purpose. JavaScript treats `null == undefined` as true, so `value != null` removes both `null` and `undefined`. By contrast, `value !== null` removes only `null` and leaves `undefined` in the result. TypeScript infers `User[]` for the example above.
 
 Use the comparison that matches what you want to remove:
 

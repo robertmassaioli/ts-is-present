@@ -18,11 +18,17 @@ jobs:
     - run: npm run build --if-present
     - run: npm test
     - name: Trust workspace in publisher container
+      env:
+        NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
       run: |
         mkdir -p "$RUNNER_TEMP/_github_home"
+        umask 077
         git config --file "$RUNNER_TEMP/_github_home/.gitconfig" --add safe.directory /github/workspace
+        printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_AUTH_TOKEN" > "$RUNNER_TEMP/_github_home/.npmrc"
+        npm whoami --registry=https://registry.npmjs.org --userconfig "$RUNNER_TEMP/_github_home/.npmrc"
     - name: Publish if version has been updated
       uses: pascalgn/npm-publish-action@1.3.3
+      continue-on-error: true
       with: # All of theses inputs are optional
         tag_name: "v%s"
         tag_message: "v%s"
@@ -31,3 +37,21 @@ jobs:
       env: # More info about the environment variables in the README
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # Leave this as is, it's automatically generated
         NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }} # You need to set this in your repo settings
+    - name: Publish release if the action left its tag unpublished
+      env:
+        NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/_github_home/.npmrc
+      run: |
+        version="$(node -p "require('./package.json').version")"
+        subject="$(git log -1 --pretty=%s)"
+        if [[ "$subject" != "Release $version" && "$subject" != "Release $version ("* ]]; then
+          echo "No matching release commit; skipping fallback publish."
+          exit 0
+        fi
+        if npm view "ts-is-present@$version" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+          echo "Version $version is already published; skipping fallback publish."
+          exit 0
+        fi
+        npm publish --registry=https://registry.npmjs.org
+    - name: Remove temporary npm credentials
+      if: always()
+      run: rm -f "$RUNNER_TEMP/_github_home/.npmrc"

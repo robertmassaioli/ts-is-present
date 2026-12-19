@@ -3,6 +3,12 @@ name: Publish npm package
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published GitHub Release tag to publish
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -10,13 +16,13 @@ permissions:
 
 jobs:
   publish:
-    if: github.event.release.prerelease == false
+    if: github.event_name != 'release' || github.event.release.prerelease == false
     runs-on: ubuntu-latest
     steps:
       - name: Check out release source
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event.release.tag_name || inputs.release_tag }}
           fetch-depth: 0
 
       - name: Set up Node.js
@@ -35,9 +41,16 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
+      - name: Verify GitHub Release is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq 'select(.isDraft == false)' >/dev/null
+
       - name: Verify release tag matches package version
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
           set -euo pipefail
           PACKAGE_VERSION="$(node -p "require('./package.json').version")"
@@ -58,5 +71,18 @@ jobs:
       - name: Inspect package contents
         run: npm pack --dry-run
 
+      - name: Check whether npm already has this version
+        id: registry
+        env:
+          RELEASE_VERSION: ${{ github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          RELEASE_VERSION="${RELEASE_VERSION#v}"
+          if npm view "ts-is-present@$RELEASE_VERSION" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish to npm with trusted publishing
+        if: steps.registry.outputs.published != 'true'
         run: npm publish

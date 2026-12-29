@@ -46,5 +46,9 @@
     "ts-jest": "^27.0.5",
     "typescript": "^4.1.3"
   },
-  "runkitExampleFilename": "runkit-example.js"
+  "overrides": {
+    "http-proxy-agent@^4": "5.0.0"
+  },
+  "runkitExampleFilename": "runkit-example.js",
+  "packageManager": "bun@1.4.4"
 }
